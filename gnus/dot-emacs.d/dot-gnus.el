@@ -1,7 +1,6 @@
 ;; Personal Information
 (setq user-full-name "Jesse Mendez")
 (setq user-mail-address "jmend46@lsu.edu")
-(add-hook 'gnus-group-mode-hook 'gnus-topic-mode)
 (eval-after-load 'gnus-topic
   '(progn
      ;; (setq gnus-message-archive-group '((format-time-string "sent.%Y")))
@@ -25,15 +24,13 @@
 
 ;; Threads!  I hate reading un-threaded email -- especially mailing
 ;; lists.  This helps a ton!
-(setq gnus-summary-thread-gathering-function 'gnus-gather-threads-by-subject)
+;; (setq gnus-summary-thread-gathering-function 'gnus-gather-threads-by-subject)
 ;; Also, I prefer to see only the top level message.  If a message has
 ;; several replies or is part of a thread, only show the first message.
 ;; `gnus-thread-ignore-subject' will ignore the subject and
 ;; look at 'In-Reply-To:' and 'References:' headers.
-(setq gnus-thread-hide-subtree t)
-(setq gnus-thread-ignore-subject t)
-
-
+;; (setq gnus-thread-hide-subtree t)
+;; (setq gnus-thread-ignore-subject t)
 (setq gnus-secondary-select-methods
              '((nnimap "LSU"
                       (nnimap-address "127.0.0.1")
@@ -59,7 +56,7 @@
           "smtp smtp.gmail.com 587 jessepmendez79@gmail.com"))
         ("lsu"
          (address "Jesse Mendez <jmend46@lsu.edu>")
-         (signature-file "~/.signature-lsu.html")
+         (signature-file "~/.signature.org")
          ("X-Message-SMTP-Method"
           "smtp localhost 1025 jmend46@lsu.edu"))))
 (setq message-dont-reply-to-names
@@ -80,44 +77,21 @@
 (setq auth-sources '(password-store))
 (setq auth-source-do-cache nil)
 ;; Gnus Register
-(setq gnus-registry-max-entries 2500)
-(setq gnus-refer-article-method
-      '(nnregistry))
+(setq gnus-registry-max-entries 5000)
+(setq gnus-registry-register-all t)
+(setq gnus-registry-cache-file "~/.emacs.d/.gnus.registry.eieio")
+(setq gnus-registry-ignored-groups
+      '(("nntp" t)          ; keep ignoring news groups like gwene
+        ("^nnrss" t)
+        ("delayed$" t)
+        ("drafts$" t)
+        ("queue$" t)
+        ("^nnmairix:" t)
+        ("^nnir:" t)
+        ("^nnselect:" t)))  ; search result groups
 (gnus-registry-initialize)
-
+(setq gnus-check-new-newsgroups nil)
 ;; Message Mode
 (setq message-fill-column nil)
 (add-hook 'message-mode-hook 'flyspell-mode)
 (add-hook 'message-mode-hook 'visual-line-mode)
-
-
-
-;; (require 'ebdb-gnus)
-;; (require 'ebdb-message)
-;; (ebdb-insinuate-gnus)
-;; (add-hook 'message-mode-hook 'ebdb-complete-enable)
-
-;; ;; ebdb Popup Window
-;; (gnus-add-configuration
-;;  '(article
-;;    (horizontal 1.0
-;;                (vertical 25
-;;                          (group 1.0))
-;;                (vertical 1.0
-;;                          (summary 0.25 point)
-;;                          (article 1.0)))))
-;; (gnus-add-configuration
-;;  '(summary
-;;    (horizontal 1.0
-;;                (vertical 25
-;;                          (group 1.0))
-;;                (vertical 1.0
-;;                          (summary 1.0 point)))))
-
-;; (require 'mbsync)
-;; (add-hook 'mbsync-exit-hook 'gnus-group-get-new-news)
-;; (define-key gnus-group-mode-map (kbd "f") 'mbsync)
-;; (require 'gnus-desktop-notify)
-;; (gnus-desktop-notify-mode)
-;; (gnus-demon-add-rescan)
-;; (setq gnus-desktop-notify-groups 'gnus-desktop-notify-explicit)

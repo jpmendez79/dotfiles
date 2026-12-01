@@ -9,6 +9,185 @@
 (package-initialize)
 ;; Allow project-aware grep/search tools work without using consult in org roam (or any directory)
 (add-to-list 'project-vc-extra-root-markers ".project-root")
+(setq calendar-latitude 30.4515)                   ; These are needed
+(setq calendar-longitude -91.1871)                 ; for M-x `sunrise-sunset'
+(setq calendar-location-name "Baton Rouge, LA")
+
+(use-package tab-bar
+  :ensure nil
+  :defer t
+  :bind
+  (("C-x t <left>"  . tab-bar-history-back)
+   ("C-x t <right>" . tab-bar-history-forward)
+   ("C-x t P"       . #'emacs-solo/tab-group-from-project)
+   ("C-x t g"       . #'emacs-solo/tab-switch-to-group)
+   ("C-x t RET"     . #'emacs-solo/tab-select-by-number)
+   ("C-x t <tab>"   . #'emacs-solo/tab-next-group)
+   ("C-x t <backtab>" . #'emacs-solo/tab-previous-group)
+   ("M-<tab>"       . #'emacs-solo/tab-next-group)
+   ("M-S-<tab>"     . #'emacs-solo/tab-previous-group)
+   (:map tab-bar-mode-map
+         ("C-<tab>"           . #'emacs-solo/tab-next-in-group)
+         ("C-S-<tab>"         . #'emacs-solo/tab-previous-in-group)
+         ("C-<backtab>"       . #'emacs-solo/tab-previous-in-group)
+         ("C-S-<iso-lefttab>" . #'emacs-solo/tab-previous-in-group)))
+  :custom
+  (tab-bar-new-tab-choice t)
+  (tab-bar-close-button-show nil)
+  (tab-bar-new-button-show nil)
+  (tab-bar-tab-hints t)
+  (tab-bar-auto-width nil)
+  (tab-bar-separator "")
+  (tab-bar-format '(tab-bar-format-tabs-groups
+                    tab-bar-separator
+                    tab-bar-format-align-right
+                    tab-bar-format-global))
+  :init
+  ;;; --- OPTIONAL INTERNAL FN OVERRIDES TO DECORATE NAMES
+  (defun emacs-solo/tab-bar-icons-p ()
+    "Non-nil when the tab bar is allowed to use glyphs."
+    (and (memq 'tab-bar emacs-solo-icon-modules) t))
+
+  (defun tab-bar-tab-name-format-hints (name tab i)
+    (let ((open-glyph  (if (and (emacs-solo/tab-bar-icons-p)
+                                (char-displayable-p ?⌞))
+                           "⌞" "["))
+          (close-glyph (if (and (emacs-solo/tab-bar-icons-p)
+                                (char-displayable-p ?⌝))
+                           "⌝" "]")))
+      (if tab-bar-tab-hints
+          (if (eq (car tab) 'current-tab)
+              (concat (format "  %s%d%s  " open-glyph i close-glyph) "")
+            (concat (format "   %d   " i) ""))
+        name)))
+
+  (defvar emacs-solo/tab-bar-group-glyphs
+    '(:noicons " [p] " :nerd "    " :emoji " 🗂️ ")
+    "Glyph shown before the current tab group name, keyed by style.")
+
+  (defun emacs-solo/tab-bar-group-glyph ()
+    "Look up the tab group glyph for the current icon style."
+    (let* ((style (cond
+                   ((not (emacs-solo/tab-bar-icons-p))    :noicons)
+                   ((memq 'nerd emacs-solo-icon-modules)  :nerd)
+                   (t                                     :emoji)))
+           (val (plist-get emacs-solo/tab-bar-group-glyphs style)))
+      (if (char-displayable-p (string-to-char (string-trim val)))
+          val
+        (plist-get emacs-solo/tab-bar-group-glyphs :noicons))))
+
+  ;;; --- MAKE DISABLED GROUP NOT BE RENDERED
+  (defun tab-bar-tab-group-format-default (tab _i &optional current-p)
+    (if current-p
+        (propertize
+         (concat (emacs-solo/tab-bar-group-glyph)
+                 (funcall tab-bar-tab-group-function tab))
+         'face 'tab-bar-tab-group-current)
+      ""))
+
+  (defun emacs-solo/tab-bar-toggle-time ()
+  "Enable `display-time-mode' when `tab-bar-mode' is on, disable it otherwise."
+  (setq display-time-format "%a. %d %b %l:%M %p")
+  (if tab-bar-mode
+      (display-time-mode 1)
+    (display-time-mode -1)))
+
+  (add-hook 'tab-bar-mode-hook #'emacs-solo/tab-bar-toggle-time)
+
+  (defun emacs-solo/tab-select-by-number ()
+    "Switch to a tab by its hint number."
+    (interactive)
+    (let ((num (read-number "Tab number: ")))
+      (tab-bar-select-tab num)))
+
+  ;;; --- UTILITIES FUNCTIONS
+  (defun emacs-solo/tab-group-from-project ()
+    "Call `tab-group` with the current project name as the group."
+    (interactive)
+    (when-let* ((proj (project-current))
+                (name (file-name-nondirectory
+                       (directory-file-name (project-root proj)))))
+      (tab-group (format "%s" name))))
+
+  (defun emacs-solo/tab-switch-to-group ()
+    "Prompt for a tab group and switch to its first tab.
+Uses position instead of index field."
+    (interactive)
+    (let* ((tabs (funcall tab-bar-tabs-function)))
+      (let* ((groups (delete-dups (mapcar (lambda (tab)
+                                            (funcall tab-bar-tab-group-function tab))
+                                          tabs)))
+             (group (completing-read "Switch to group: " groups nil t)))
+        (let ((i 1) (found nil))
+          (dolist (tab tabs)
+            (let ((tab-group (funcall tab-bar-tab-group-function tab)))
+              (when (and (not found)
+                         (string= tab-group group))
+                (setq found t)
+                (tab-bar-select-tab i)))
+            (setq i (1+ i)))))))
+
+  (defun emacs-solo/tab-next-group (&optional backward)
+    "Switch to the first tab of the next tab group, cycling around.
+With BACKWARD non-nil, cycle to the previous group instead."
+    (interactive "P")
+    (let* ((tabs (funcall tab-bar-tabs-function))
+           (groups (delete-dups
+                    (mapcar (lambda (tab)
+                              (funcall tab-bar-tab-group-function tab))
+                            tabs)))
+           (current (funcall tab-bar-tab-group-function
+                             (assq 'current-tab tabs))))
+      (when (> (length groups) 1)
+        (let* ((pos (or (cl-position current groups :test #'equal) 0))
+               (next (nth (mod (+ pos (if backward -1 1)) (length groups))
+                          groups))
+               (i 1) (found nil))
+          (dolist (tab tabs)
+            (when (and (not found)
+                       (equal (funcall tab-bar-tab-group-function tab) next))
+              (setq found t)
+              (tab-bar-select-tab i))
+            (setq i (1+ i)))))))
+
+  (defun emacs-solo/tab-previous-group ()
+    "Switch to the first tab of the previous tab group, cycling around."
+    (interactive)
+    (emacs-solo/tab-next-group t))
+
+  (defun emacs-solo/tab-next-in-group (&optional backward)
+    "Switch to the next tab within the current tab's group, cycling around.
+With BACKWARD non-nil, cycle to the previous tab instead."
+    (interactive "P")
+    (let* ((tabs (funcall tab-bar-tabs-function))
+           (group (funcall tab-bar-tab-group-function
+                           (assq 'current-tab tabs)))
+           ;; global 1-based indices of tabs sharing the current group
+           (indices (let ((i 0) acc)
+                      (dolist (tab tabs (nreverse acc))
+                        (setq i (1+ i))
+                        (when (equal (funcall tab-bar-tab-group-function tab)
+                                     group)
+                          (push i acc)))))
+           (current (1+ (tab-bar--current-tab-index tabs))))
+      (when (> (length indices) 1)
+        (let* ((pos (cl-position current indices))
+               (next (nth (mod (+ pos (if backward -1 1)) (length indices))
+                          indices)))
+          (tab-bar-select-tab next)))))
+
+  (defun emacs-solo/tab-previous-in-group ()
+    "Switch to the previous tab within the current tab's group, cycling around."
+    (interactive)
+    (emacs-solo/tab-next-in-group t))
+
+  ;;; --- TURNS ON BY DEFAULT
+  (tab-bar-mode 1)
+  (tab-bar-history-mode 1))
+
+
+(add-hook 'tab-bar-mode-hook #'emacs-solo/tab-bar-toggle-time)
+
 (use-package pdf-tools
   :ensure t
  )
@@ -178,7 +357,7 @@
       ("dm41" "\\Delta{}m^{2}_{41}")
       ("chi2" "\\chi^{2}")
       ("dchi" "\\Delta\\chi^{2}")
-      ("suu" "\\sin{\\theta_{\\mu\\mu}}^{2}")
+      ("suu" "\\sin^{2}2\\theta_{\\mu\\mu")
       ("g2" "g^{2}")
       ;; Latex Structure
       ("ft" "\\frametitle{###1###}\n###@###"

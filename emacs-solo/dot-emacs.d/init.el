@@ -358,9 +358,9 @@ parent directory created."
   (display-line-numbers-widen t)
   (display-fill-column-indicator-warning nil)
   (delete-selection-mode t)
-  ;; (dictionary-server "dict.org")
+  ;; (dictionary-server "dict.org")           ; These are defaults to M-x dictionary
   ;; (dictionary-port 2628)
-  (enable-recursive minibuffers t)
+  (elisp-fontify-semantically t)
   (ffap-machine-p-known 'reject)
   (find-ls-option '("-exec ls -ldh {} +" . "-ldh"))  ; find-dired results with human readable sizes
   (frame-resize-pixelwise t)
@@ -400,7 +400,7 @@ parent directory created."
   (tramp-copy-size-limit (* 2 1024 1024)) ;; 2MB
   (tramp-use-scp-direct-remote-copying t)
   (tramp-verbose 1)
-  (query-replace-show-preview 'both)          ; EMACS-32
+  (query-replace-show-preview 'both)      ; EMACS-32
   (resize-mini-windows 'grow-only)
   (scroll-conservatively 8)
   (scroll-margin 5)
@@ -651,9 +651,9 @@ parent directory created."
 
 
   ;; So eshell git commands open an instance of THIS config of Emacs
-  (setenv "GIT_EDITOR" (format "emacs --init-dir=%s " (shell-quote-argument user-emacs-directory)))
-  (setenv "JJ_EDITOR" (format "emacs --init-dir=%s " (shell-quote-argument user-emacs-directory)))
-  (setenv "EDITOR" (format "emacs --init-dir=%s " (shell-quote-argument user-emacs-directory)))
+  (setenv "GIT_EDITOR" (format "emacs --init-dir=%s" (shell-quote-argument user-emacs-directory)))
+  (setenv "JJ_EDITOR" (format "emacs --init-dir=%s" (shell-quote-argument user-emacs-directory)))
+  (setenv "EDITOR" (format "emacs --init-dir=%s" (shell-quote-argument user-emacs-directory)))
   (setenv "PAGER" "cat")
   ;; So rebase from eshell opens with a bit of syntax highlight
   (add-to-list 'auto-mode-alist '("/git-rebase-todo\\'" . conf-mode))
@@ -743,7 +743,8 @@ Use ⇒ if displayable, otherwise fallback to =>."
                (lambda ()
                  (let ((private-file (expand-file-name "private.el" user-emacs-directory)))
                    (when (file-exists-p private-file)
-                     (load private-file)))))))
+                     (load private-file nil t)))
+                 (message ">>> emacs-solo: ready to use (init time %s)" (emacs-init-time))))))
 
   :init
   ;; Keep margins from automatic resizing
@@ -791,9 +792,7 @@ or is an ERC buffer."
 ;;
 "
                                  (emacs-init-time)
-                                 (length package-activated-list)))))
-
-    (message ">>> emacs-solo: init time %s" (emacs-init-time))))
+                                 (length package-activated-list)))))))
 
 
 ;;; │ ABBREV
@@ -1038,7 +1037,7 @@ If ###@### is found, remove it and place point there at the end."
          ("C-<backtab>"       . #'emacs-solo/tab-previous-in-group)
          ("C-S-<iso-lefttab>" . #'emacs-solo/tab-previous-in-group)))
   :custom
-  (tab-bar-new-tab-choice "*scratch*")
+  (tab-bar-new-tab-choice t)
   (tab-bar-close-button-show nil)
   (tab-bar-new-button-show nil)
   (tab-bar-tab-hints t)
@@ -1896,15 +1895,15 @@ The minimal version shows only the `emacs-solo/eshell-lambda-symbol', like:
 
 The full version shows something like:
 
- 🟢 0 🧙 user  💻 hostname  🕒 23:03:12  📁 ~/Projects/emacs-solo 
-  main 
+🧙 user 💻 hostname 📁 ~/Projects/emacs-solo  main
+🟢 0 🕒 23:03:12 𝛌
 
 There is also `emacs-solo/eshell-full-prompt-resource-intensive' which will
 print some extra `expensive' information, like conflicts, remote status, and
 more, like:
 
- 🟢 0 🧙 user  💻 hostname  🕒 23:03:12  📁 ~/Projects/emacs-solo 
-  main ✏️2 ✨1 ")
+📁 ~/Projects/emacs-solo  main ✏️2 ✨1
+🟢 0 🕒 23:03:12 𝛌")
 
   (defvar emacs-solo/eshell-full-prompt-resource-intensive nil
     "When non-nil, and emacs-solo/eshell-full-prompt t. Also show slower operations.
@@ -1916,11 +1915,13 @@ Check `emacs-solo/eshell-full-prompt' for more info.")
 When nil (the default), a local prompt hides the user and host blocks,
 turning a prompt like:
 
- 0  user  host  21:24:01  ~/path/
+user host ~/path
+0 21:24:01 λ
 
 into:
 
- 0  21:24:01  ~/path
+~/path
+0 21:24:01 λ
 
 Remote prompts always show user and host regardless of this setting."
     :type 'boolean
@@ -1944,8 +1945,7 @@ Remote prompts always show user and host regardless of this setting."
       (if (string-empty-p glyph) "" (concat glyph " "))))
 
   (defvar emacs-solo/eshell-lambda-symbol
-    (concat (if (emacs-solo/eshell-icons-p) "  " "")
-            (if (char-displayable-p ?λ) "λ " "$ "))
+    (if (char-displayable-p ?λ) "λ " "$ ")
     "Symbol used for the minimal Eshell prompt.")
 
   (defun emacs-solo/toggle-eshell-prompt ()
@@ -1977,8 +1977,8 @@ Remote prompts always show user and host regardless of this setting."
   (defvar eshell-solo/color-fg-git                             "#f9e2af")
 
   (defvar emacs-solo/eshell-prompt-glyphs
-    '((arrow-left   :noicons ""      :nerd ""  :emoji "")
-      (arrow-right  :noicons ""      :nerd ""  :emoji "")
+    '((pill-open    :noicons ""      :nerd ""  :emoji "")
+      (pill-close   :noicons ""      :nerd ""  :emoji "")
       (success      :noicons ""      :nerd ""  :emoji "🟢")
       (failure      :noicons ""      :nerd ""  :emoji "🔴")
       (user-local   :noicons ""      :nerd ""  :emoji "🧙")
@@ -2059,119 +2059,97 @@ For the current icon style."
         emacs-solo/git-cache)
       emacs-solo/git-cache))
 
+  (defun emacs-solo/eshell-pill (background foreground text)
+    "TEXT in FOREGROUND as a rounded pill on BACKGROUND.
+Without icons the caps are empty and BACKGROUND is dropped.  Faces
+already in TEXT win over FOREGROUND."
+    (let ((body (copy-sequence text))
+          (cap (lambda (name)
+                 (propertize (emacs-solo/glyph name) 'face `(:foreground ,background)))))
+      (add-face-text-property
+       0 (length body)
+       `(:foreground ,foreground :background ,(emacs-solo/eshell-bg background))
+       t body)
+      (concat (funcall cap 'pill-open) body (funcall cap 'pill-close))))
+
+  (defun emacs-solo/eshell-git-counters ()
+    "Ahead, behind, diverged, modified, untracked and conflict counters."
+    (let* ((info (emacs-solo/git-info))
+           (positive (lambda (key) (> (or (plist-get info key) 0) 0)))
+           (counter (lambda (key glyph)
+                      (if (funcall positive key)
+                          (concat " " (emacs-solo/glyph glyph)
+                                  (number-to-string (plist-get info key)))
+                        ""))))
+      (concat (funcall counter :ahead 'git-ahead)
+              (funcall counter :behind 'git-behind)
+              (if (and (funcall positive :ahead) (funcall positive :behind))
+                  (concat " " (emacs-solo/glyph 'git-diverged))
+                "")
+              (funcall counter :modified 'modified)
+              (funcall counter :untracked 'untracked)
+              (funcall counter :conflicts 'conflict))))
+
+  (defun emacs-solo/eshell-location-pills ()
+    "First prompt line: user, host, directory and Git branch pills."
+    (let ((remote (file-remote-p default-directory))
+          (pwd (eshell/pwd)))
+      (string-join
+       (delq nil
+             (list
+              (when (or remote emacs-solo/eshell-show-user-host)
+                (emacs-solo/eshell-pill
+                 eshell-solo/color-bg-dark eshell-solo/color-fg-user
+                 (concat (emacs-solo/eshell-glyph-prefix (if remote 'user-remote 'user-local))
+                         (or (file-remote-p default-directory 'user) (user-login-name)))))
+              (when (or remote emacs-solo/eshell-show-user-host)
+                (emacs-solo/eshell-pill
+                 eshell-solo/color-bg-mid eshell-solo/color-fg-host
+                 (concat (emacs-solo/eshell-glyph-prefix (if remote 'host-remote 'host-local))
+                         (or (file-remote-p default-directory 'host) (system-name)))))
+              (emacs-solo/eshell-pill
+               eshell-solo/color-bg-dark eshell-solo/color-fg-dir
+               (concat (emacs-solo/eshell-glyph-prefix 'folder)
+                       (if (>= (length pwd) 40)
+                           (concat "…" (car (last (split-string pwd "/"))))
+                         (abbreviate-file-name pwd))))
+              (when-let* ((branch (and (fboundp 'vc-git-working-branch)
+                                       (vc-git-working-branch))))
+                (emacs-solo/eshell-pill
+                 eshell-solo/color-bg-dark eshell-solo/color-fg-git
+                 (concat (emacs-solo/eshell-glyph-prefix 'branch)
+                         branch
+                         (when emacs-solo/eshell-full-prompt-resource-intensive
+                           (emacs-solo/eshell-git-counters)))))))
+       " ")))
+
+  (defun emacs-solo/eshell-status-pills ()
+    "Second prompt line: last exit status and current time pills."
+    (let ((status eshell-last-command-status))
+      (string-join
+       (delq nil
+             (list
+              (cond ((emacs-solo/eshell-icons-p)
+                     (emacs-solo/eshell-pill
+                      eshell-solo/color-bg-dark eshell-solo/color-fg-user
+                      (concat (propertize (emacs-solo/glyph (if (> status 0) 'failure 'success))
+                                          'face (if (> status 0) 'error 'success))
+                              " " (number-to-string status))))
+                    ((> status 0) (propertize (format "[%d]" status) 'face 'error)))
+              (emacs-solo/eshell-pill
+               eshell-solo/color-bg-dark eshell-solo/color-fg-user
+               (concat (emacs-solo/eshell-glyph-prefix 'time)
+                       (format-time-string "%H:%M:%S")))))
+       " ")))
+
   (setopt eshell-prompt-function
           (lambda ()
-            (if emacs-solo/eshell-full-prompt
-                ;; Full-blown prompt
-                (concat
-                 (propertize
-                  (emacs-solo/glyph 'arrow-left) 'face `(:foreground ,eshell-solo/color-bg-dark))
-
-                 (propertize
-                  (if (emacs-solo/eshell-icons-p)
-                      (concat (emacs-solo/eshell-pad)
-                              (if (> eshell-last-command-status 0)
-                                  (emacs-solo/glyph 'failure)
-                                (emacs-solo/glyph 'success))
-                              " "
-                              (number-to-string eshell-last-command-status) " ")
-                    "")
-                  'face `(:background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark)))
-
-                 (propertize (emacs-solo/glyph 'arrow-right)
-                             'face `(:foreground ,eshell-solo/color-bg-dark :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-mid)))
-
-                 (propertize (concat (emacs-solo/eshell-pad)
-                                     (emacs-solo/eshell-glyph-prefix 'time)
-                                     (format-time-string "%H:%M:%S" (current-time)) " ")
-                             'face `(:foreground ,eshell-solo/color-fg-user :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-mid)))
-
-                 (propertize (emacs-solo/glyph 'arrow-right)
-                             'face `(:foreground ,eshell-solo/color-bg-mid :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark)))
-
-                 (when (or (file-remote-p default-directory)
-                           emacs-solo/eshell-show-user-host)
-                   (concat
-                    (propertize (let ((remote-user (file-remote-p default-directory 'user))
-                                      (is-remote (file-remote-p default-directory)))
-                                  (concat
-                                   (if is-remote
-                                       (concat " " (emacs-solo/glyph 'user-remote)  " ")
-                                     (concat " " (emacs-solo/glyph 'user-local)  " "))
-                                   (or remote-user (user-login-name))
-                                   " "))
-                                'face `(:foreground ,eshell-solo/color-fg-user
-                                                    :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark)))
-
-                    (propertize (emacs-solo/glyph 'arrow-right) 'face
-                                `(:foreground ,eshell-solo/color-bg-dark :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-mid)))
-
-                    (let ((remote-host (file-remote-p default-directory 'host))
-                          (is-remote (file-remote-p default-directory)))
-                      (propertize (concat (if is-remote
-                                              (concat " " (emacs-solo/glyph 'host-remote)  " ")
-                                            (concat " " (emacs-solo/glyph 'host-local)  " "))
-                                          (or remote-host (system-name)) " ")
-                                  'face `(:background ,(emacs-solo/eshell-bg eshell-solo/color-bg-mid)  :foreground ,eshell-solo/color-fg-host)))
-
-                    (propertize (emacs-solo/glyph 'arrow-right) 'face
-                                `(:foreground ,eshell-solo/color-bg-mid :background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark)))))
-
-                 (propertize (concat " " (emacs-solo/glyph 'folder)  " "
-                                     (if (>= (length (eshell/pwd)) 40)
-                                         (concat "…" (car (last (butlast (split-string (eshell/pwd) "/") 0))))
-                                       (abbreviate-file-name (eshell/pwd))) " ")
-                             'face `(:background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark) :foreground ,eshell-solo/color-fg-dir))
-
-                 (when (and (not (emacs-solo/eshell-icons-p))
-                            (> eshell-last-command-status 0))
-                   (propertize (format "  [%d] " eshell-last-command-status)
-                               'face 'error))
-
-                 (propertize (concat (emacs-solo/glyph 'arrow-right) "\n")
-                             'face `(:foreground ,eshell-solo/color-bg-dark))
-
-                 (when-let* ((branch (and (fboundp 'vc-git-working-branch)
-                                          (vc-git-working-branch))))
-                   (concat
-                    (propertize (emacs-solo/glyph 'arrow-left)
-                                'face `(:foreground ,eshell-solo/color-bg-dark))
-                    (propertize
-                     (concat
-                      (concat (emacs-solo/eshell-pad)
-                              (emacs-solo/glyph 'branch) " " branch " ")
-                      (when emacs-solo/eshell-full-prompt-resource-intensive
-                        (let* ((info (emacs-solo/git-info))
-                               (ahead (plist-get info :ahead))
-                               (behind (plist-get info :behind))
-                               (modified (plist-get info :modified))
-                               (untracked (plist-get info :untracked))
-                               (conflicts (plist-get info :conflicts)))
-                          (concat
-                           (when (> ahead 0)
-                             (format (concat " " (emacs-solo/glyph 'git-ahead) "%d") ahead))
-                           (when (> behind 0)
-                             (format (concat " " (emacs-solo/glyph 'git-behind) "%d") behind))
-                           (when (and (> ahead 0) (> behind 0))
-                             (concat " " (emacs-solo/glyph 'git-diverged)))
-                           (when (> modified 0)
-                             (format (concat " " (emacs-solo/glyph 'modified) "%d") modified))
-                           (when (> untracked 0)
-                             (format (concat " " (emacs-solo/glyph 'untracked) "%d") untracked))
-                           (when (> conflicts 0)
-                             (format (concat " " (emacs-solo/glyph 'conflict) "%d") conflicts))
-                           " "))))
-                     'face `(:background ,(emacs-solo/eshell-bg eshell-solo/color-bg-dark) :foreground ,eshell-solo/color-fg-git))
-                    (propertize (concat (emacs-solo/glyph 'arrow-right) "\n")
-                                'face `(:foreground ,eshell-solo/color-bg-dark))))
-
-                 (propertize emacs-solo/eshell-lambda-symbol 'face 'font-lock-keyword-face))
-
-              ;; Minimal prompt
-              (propertize emacs-solo/eshell-lambda-symbol 'face 'font-lock-keyword-face))))
-
-
-  (setq eshell-prompt-regexp emacs-solo/eshell-lambda-symbol)
+            (let ((lambda-symbol (propertize emacs-solo/eshell-lambda-symbol
+                                             'face 'font-lock-keyword-face)))
+              (if emacs-solo/eshell-full-prompt
+                  (concat (emacs-solo/eshell-location-pills) "\n"
+                          (emacs-solo/eshell-status-pills) " " lambda-symbol)
+                lambda-symbol))))
 
 
   ;; SET TERM ENV SO MOST PROGRAMS WON'T COMPLAIN
@@ -2188,7 +2166,7 @@ For the current icon style."
         '("vi" "screen" "top"  "htop" "btm" "less" "more" "lynx" "ncftp" "pine" "tin" "trn"
           "elm" "irssi" "nmtui-connect" "nethack" "vim" "alsamixer" "nvim" "w3m" "psql"
           "lazygit" "lazydocker" "ncmpcpp" "newsbeuter" "nethack" "mutt" "neomutt" "tmux"
-          "jqp")))
+          "jqp" "ssh")))
 
 
 ;;; │ ISEARCH
@@ -2390,28 +2368,33 @@ For the current icon style."
         (message ">>> emacs-solo: Could not determine current branch."))))
 
 
-  (defun emacs-solo/vc-browse-remote (&optional current-line)
+  (defun emacs-solo/vc-browse-remote (&optional current-line copy)
     "Open the repository's remote URL in the browser.
-If CURRENT-LINE is non-nil, point to the current branch, file, and line.
-Otherwise, open the repository's main page."
-    (interactive "P")
-    (let* ((remote-url (string-trim (vc-git--run-command-string nil "config" "--get" "remote.origin.url")))
-           (branch (string-trim (vc-git--run-command-string nil "rev-parse" "--abbrev-ref" "HEAD")))
-           (file (string-trim (file-relative-name (buffer-file-name) (vc-root-dir))))
-           (line (line-number-at-pos)))
-      (message ">>> emacs-solo: Opening remote on browser %s" remote-url)
-      (if (and remote-url (string-match "\\(?:git@\\|https://\\)\\([^:/]+\\)[:/]\\(.+?\\)\\(?:\\.git\\)?$" remote-url))
-          (let ((host (match-string 1 remote-url))
-                (path (match-string 2 remote-url)))
-            ;; Convert SSH URLs to HTTPS (e.g., git@github.com:user/repo.git -> https://github.com/user/repo)
-            (when (string-prefix-p "git@" host)
-              (setq host (replace-regexp-in-string "^git@" "" host)))
-            ;; Construct the appropriate URL based on CURRENT-LINE
-            (browse-url
-             (if current-line
-                 (format "https://%s/%s/blob/%s/%s#L%d" host path branch file line)
-               (format "https://%s/%s" host path))))
-        (message ">>> emacs-solo: Could not determine repository URL"))))
+If CURRENT-LINE is non-nil and the buffer visits a file, point to the
+current branch, file, and line.  Otherwise, open the repository's main page.
+If COPY is non-nil (interactively, with \\[universal-argument]), copy the URL
+to the kill ring instead."
+    (interactive (list nil current-prefix-arg))
+    (require 'vc-git)
+    (let* ((git (lambda (&rest args)
+                  (string-trim (or (apply #'vc-git--run-command-string nil args) ""))))
+           (root (vc-git-root default-directory))
+           (remote-url (funcall git "config" "--get" "remote.origin.url")))
+      (if (not (and root
+                    (string-match "\\(?:git@\\|https://\\)\\([^:/]+\\)[:/]\\(.+?\\)\\(?:\\.git\\)?$" remote-url)))
+          (message ">>> emacs-solo: Could not determine repository URL")
+        (let* ((repo (format "https://%s/%s" (match-string 1 remote-url) (match-string 2 remote-url)))
+               (url (if (and current-line buffer-file-name)
+                        (format "%s/blob/%s/%s#L%d" repo
+                                (funcall git "rev-parse" "--abbrev-ref" "HEAD")
+                                (file-relative-name buffer-file-name root)
+                                (line-number-at-pos))
+                      repo)))
+          (if copy
+              (progn (kill-new url)
+                     (message ">>> emacs-solo: Copied %s" url))
+            (message ">>> emacs-solo: Opening remote on browser %s" url)
+            (browse-url url))))))
 
 
   (defun emacs-solo/vc-diff-on-current-hunk ()
@@ -2491,7 +2474,7 @@ The completion candidates include the Git status of each file."
   (define-key vc-prefix-map (kbd "V") #'emacs-solo/vc-git-visualize-status)
   (define-key vc-prefix-map (kbd "R") emacs-solo/vc-rebase-map)
   (define-key vc-prefix-map (kbd "B") #'emacs-solo/vc-browse-remote)
-  (define-key vc-prefix-map (kbd "o") #'(lambda () (interactive) (emacs-solo/vc-browse-remote 1)))
+  (define-key vc-prefix-map (kbd "o") #'(lambda (copy) (interactive "P") (emacs-solo/vc-browse-remote t copy)))
   (define-key vc-prefix-map (kbd "=") #'emacs-solo/vc-diff-on-current-hunk)
 
   ;; Switch-buffer between modified files
@@ -2552,6 +2535,7 @@ The completion candidates include the Git status of each file."
   (eglot-prefer-plaintext nil)
   (jsonrpc-event-hook nil)
   (eglot-code-action-indications nil)
+  (refactor-indications nil)              ; EMACS-32
   (eglot-documentation-renderer 'markdown-ts-view-mode)
   :init
   (fset #'jsonrpc--log-event #'ignore)
@@ -2711,8 +2695,8 @@ and restart Flymake to apply the changes."
   (gnus-sum-thread-tree-vertical "│")
   (gnus-select-method '(nnnil nil))
   (gnus-ignored-newsgroups "^to\\.\\|^[0-9. ]+\\( \\|$\\)\\|^[\"]\"[#'()]")
-  ;; (gnus-secondary-select-methods
-  ;;  '((nntp "news.gwene.org")))
+  (gnus-secondary-select-methods
+   '((nntp "news.gwene.org")))
   :hook
   (gnus-group-mode-hook . gnus-topic-mode)
   :init
@@ -3185,8 +3169,9 @@ minimal keybindings (q kills the window, n/p move by line)."
                                           (proc (make-process
                                                  :name "yt-summary"
                                                  :buffer out-buf
+                                                 :stderr (get-buffer-create " *yt-summary-stderr*")
                                                  :connection-type 'pipe
-                                                 :command '("opencode" "--pure" "run" "--model" "opencode/big-pickle" "-")
+                                                 :command '("opencode" "run" "--model" "opencode/big-pickle")
                                                  :filter
                                                  (lambda (proc chunk)
                                                    (with-current-buffer (process-buffer proc)
@@ -3292,9 +3277,8 @@ minimal keybindings (q kills the window, n/p move by line)."
 
 
 ;;; │ ELECTRIC-PAIR
-(use-package electric-pair
+(use-package elec-pair
   :ensure nil
-  :defer
   :hook (after-init-hook . electric-pair-mode))
 
 ;;; │ PAREN
@@ -3447,7 +3431,6 @@ minimal keybindings (q kills the window, n/p move by line)."
      (js . t)
      (emacs-lisp . t)
      (org . t)
-     (plantuml . t)
      (shell . t)))
   (setq org-confirm-babel-evaluate nil))
 
@@ -3889,8 +3872,8 @@ As seen on: https://www.reddit.com/r/emacs/comments/1kfblch/need_help_with_addin
 (require 'emacs-solo-icons-ibuffer)
 (require 'emacs-solo-icons-eshell)
 (require 'emacs-solo-zoxide)
-;; (require 'emacs-solo-container)
-;; (require 'emacs-solo-m3u)
+(require 'emacs-solo-container)
+(require 'emacs-solo-m3u)
 (require 'emacs-solo-clipboard)
 (require 'emacs-solo-eldoc-box)
 (require 'emacs-solo-khard)

@@ -32,6 +32,16 @@
 ;;             (hour (substring filename (match-beginning 2) (+ (match-beginning 2) 2)))
 ;;             (minute (substring filename (+ (match-beginning 2) 2) (+ (match-beginning 2) 4))))
 ;;         (format "[%s-%s-%s %s:%s]" year month day hour minute)))))
+(defun mendez/org-zettel-create-notes-file ()
+    "Create an org file in ~/notes/."
+    (interactive)
+    (let ((title (read-string "Title: "))
+          (id (read-string "ID: "))
+          (date (format-time-string "%Y%m%dT%H%M"))
+          )
+      (expand-file-name (format "%s_%s_%s.org"
+                                  date title id) "~/Sync/org/zettelkasten")))
+
 
 (defun mendez/zettel-modified-property ()
   "Update the :modified: property for an Org-roam node upon saving."

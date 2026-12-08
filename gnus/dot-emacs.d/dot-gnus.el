@@ -91,6 +91,8 @@
         ("^nnselect:" t)))  ; search result groups
 (gnus-registry-initialize)
 (setq gnus-check-new-newsgroups nil)
+(setq gnus-read-active-file nil)
+(gnus-check-bogus-newsgroups nil)
 ;; Message Mode
 (setq message-fill-column nil)
 (add-hook 'message-mode-hook 'flyspell-mode)

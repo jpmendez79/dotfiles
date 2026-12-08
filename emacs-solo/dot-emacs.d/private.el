@@ -201,8 +201,11 @@ With BACKWARD non-nil, cycle to the previous tab instead."
  org-directory "~/Sync/org"
  org-capture-templates
    '(("a" "Capture an Appointment" entry (file "~/Sync/org/cal_calendar.org") "* %?\n%^T")
-     ("r" "note" entry (file+datetree "~/Sync/org/zettelkasten/research.org")  "* %^{PROMPT}\n%<%r>\n  %?")
-     ("i" "Capture an idea to inbox" entry (file "~/Sync/org/inbox.org") "* %?\n"))
+     ("r" "note" entry (file+datetree "~/Sync/org/zettelkasten/research.org")  "* %^{Title}\n  %?")
+     ("i" "Capture an idea to inbox" entry (file "~/Sync/org/inbox.org") "* %?\n")
+     ("z" "Zettelkasten" entry
+        (file mendez/org-zettel-create-notes-file)
+       "* %?\n "))
    org-agenda-custom-commands
    '(
      ("b" "Work Computer [b]ortan" tags-todo "@bortan-someday")
@@ -378,3 +381,17 @@ With BACKWARD non-nil, cycle to the previous tab instead."
        (lambda () (search-backward "@") (delete-char 1)))
       ("oheader" "#+TITLE: ###1###\n#+AUTHOR: ###2###\n#+EMAIL: ###3###\n#+OPTIONS: toc:nil\n"
        emacs-solo/abbrev--replace-placeholders)))
+(require 'ox-beamer)
+
+
+(use-package zk
+  :custom
+  (zk-directory "~/Sync/org/zettelkasten")
+  (zk-file-extension "org")
+  :config
+  (setq zk-file-name-separator "-")
+  (with-eval-after-load 'org
+  (with-eval-after-load 'zk
+    (require 'zk-org-link)))
+
+)

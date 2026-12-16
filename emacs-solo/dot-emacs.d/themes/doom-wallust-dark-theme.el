@@ -55,15 +55,15 @@ Can be an integer to determine the exact padding."
   :background-mode 'dark
 
   ;; name        default   256       16
-  ((bg         '("#070000" nil       nil))
-   (fg         '("#AAC6E5" nil       nil))
+  ((bg         '("#FFFFFF" nil       nil))
+   (fg         '("#000000" nil       nil))
 
    ;; Alternatives for solaire-mode
-   (bg-alt     '("#201D0D" nil       nil))
-   (fg-alt     '("#587493" nil       nil))
+   (bg-alt     '("#FFFFFF" nil       nil))
+   (fg-alt     '("#F2F2F2" nil       nil))
 
    ;; Base colors - spectrum from bg to fg
-   (base0      '("#201D0D" nil "black"))
+   (base0      '("#FFFFFF" nil "black"))
    (base1      (doom-darken bg 0.05))
    (base2      (doom-darken bg 0.1))
    (base3      (doom-darken bg 0.15))
@@ -71,19 +71,19 @@ Can be an integer to determine the exact padding."
    (base5      (doom-lighten bg 0.2))
    (base6      (doom-lighten bg 0.3))
    (base7      (doom-lighten fg 0.1))
-   (base8      '("#7DA5D2" nil "white"))
+   (base8      '("#595959" nil "white"))
 
    (grey       base5)
-   (red        '("#2AA86A" nil "red"))
-   (orange     '("#2AA86A" nil "brightred"))
-   (green      '("#A95D34" nil "green"))
-   (teal       '("#0C5CB6" nil "brightgreen"))
-   (yellow     '("#119DB6" nil "yellow"))
-   (blue       '("#4C2F63" nil "brightblue"))
-   (dark-blue  '("#4C2F63" nil "blue"))
-   (magenta    '("#415E60" nil "magenta"))
-   (violet     '("#415E60" nil "brightmagenta"))
-   (cyan       '("#0C5CB6" nil "brightcyan"))
+   (red        '("#A60000" nil "red"))
+   (orange     '("#D00000" nil "brightred"))
+   (green      '("#006800" nil "green"))
+   (teal       '("#005E8B" nil "brightgreen"))
+   (yellow     '("#6F5500" nil "yellow"))
+   (blue       '("#0031A9" nil "brightblue"))
+   (dark-blue  '("#0000FF" nil "blue"))
+   (magenta    '("#721045" nil "magenta"))
+   (violet     '("#DD22DD" nil "brightmagenta"))
+   (cyan       '("#008899" nil "brightcyan"))
    (dark-cyan  (doom-darken cyan 0.3))
 
    ;; Face categories

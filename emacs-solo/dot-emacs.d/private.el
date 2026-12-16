@@ -360,7 +360,7 @@ With BACKWARD non-nil, cycle to the previous tab instead."
       ("dm41" "\\Delta{}m^{2}_{41}")
       ("chi2" "\\chi^{2}")
       ("dchi" "\\Delta\\chi^{2}")
-      ("suu" "\\sin^{2}2\\theta_{\\mu\\mu")
+      ("suu" "\\sin^{2}2\\theta_{\\mu\\mu}")
       ("g2" "g^{2}")
       ;; Latex Structure
       ("ft" "\\frametitle{###1###}\n###@###"
@@ -395,3 +395,6 @@ With BACKWARD non-nil, cycle to the previous tab instead."
     (require 'zk-org-link)))
 
 )
+(use-package pdf-tools
+  :config
+  (pdf-loader-install))

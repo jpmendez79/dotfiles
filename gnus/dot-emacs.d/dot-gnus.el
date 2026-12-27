@@ -1,6 +1,55 @@
+(add-to-list 'load-path "~/.emacs.d/lisp")
+(setq gnus-o365-oauth2-tenant-id "2d4dad3f-50ae-47d9-83a0-9ae2b1f466f8")
+(setq gnus-o365-oauth2-client-id "9e5f94bc-e8a4-4e73-b8be-63364c29d753")
+(setq gnus-o365-oauth2-client-secret nil)
+(setq gnus-o365-oauth2-redirect-uri "https://localhost")
+
+(require 'nnimap)
+(require 'oauth2)
+(require 'gnus-o365-oauth2)
+
+;; Must come AFTER the require, because the file sets it with defconst
+(setq gnus-o365-resource-url
+      "offline_access https://outlook.office.com/IMAP.AccessAsUser.All")
+
+(defun my-o365-imap-login (user _password)
+  "Log in to Office 365 with XOAUTH2, for the LSU account only."
+  (when (and (string= user "jmend46@lsu.edu")
+             (nnimap-capability "AUTH=XOAUTH2"))
+    (let ((access-token (oauth2-token-access-token (gnus-o365-oauth2-token))))
+      (when access-token
+        (erase-buffer)
+        (let ((sequence
+               (nnimap-send-command
+                "AUTHENTICATE XOAUTH2 %s"
+                (base64-encode-string
+                 (format "user=%s\001auth=Bearer %s\001\001" user access-token)
+                 t)))                   ; t = no line breaks
+              response)
+          ;; A "+" reply is an error challenge; answer with an empty line
+          (when (string-prefix-p
+                 "+" (or (nnimap-wait-for-line "^\\(.*\\)\n") ""))
+            (process-send-string (get-buffer-process (current-buffer)) "\r\n"))
+          (setq response (nnimap-get-response sequence))
+          (if (equal (caar response) "OK")
+              (cons t response)
+            (nnheader-report 'nnimap "%s"
+                             (mapconcat (lambda (a) (format "%s" a))
+                                        (car response) " "))
+            nil))))))
+(defun my-o365-credentials (address &rest _)
+  "Supply the LSU username and a dummy password; OAuth does the real login."
+  (when (member "outlook.office365.com" (ensure-list address))
+    (list "jmend46@lsu.edu" "unused")))
+
+(advice-add 'nnimap-credentials :before-until #'my-o365-credentials)
+(advice-add 'nnimap-login :before-until #'my-o365-imap-login)
+
 ;; Personal Information
 (setq user-full-name "Jesse Mendez")
 (setq user-mail-address "jmend46@lsu.edu")
+
+
 (eval-after-load 'gnus-topic
   '(progn
      ;; (setq gnus-message-archive-group '((format-time-string "sent.%Y")))
@@ -11,8 +60,7 @@
      ;; key of topic is specified in my sample ".gnus.el"
      (setq gnus-topic-alist '(("Louisiana State University" ; the key of topic
                                "nnimap+LSU:INBOX"
-                               "nnimap+LSU:Sent"
-                               "nnimap+LSU:Trash")
+                               "nnimap+LSU:Sent")
                               ("Gmail" ; the key of topic
                                "nnimap+Gmail:Inbox"
                                "nnimap+Gmail:Sent Mail"
@@ -31,21 +79,35 @@
 ;; look at 'In-Reply-To:' and 'References:' headers.
 ;; (setq gnus-thread-hide-subtree t)
 ;; (setq gnus-thread-ignore-subject t)
+
+
+;; (setq gnus-secondary-select-methods
+;;              '((nnimap "LSU"
+;;                       ;; (nnimap-address "127.0.0.1")
+;;                        ;; (nnimap-address "outlook.office365.com")
+;;                        ;; (nnimap-server-port "imaps")
+;;                        (nnimap-stream tls)
+;;                        ;; (nnimap-authenticator xoath2)
+;;                       ;; (nnimap-stream plain)
+;;                       ;; (nnimap-server-port "993")
+;;                       (nnimap-user "jmend46@lsu.edu")
+                      ;; (nnmail-expiry-target "nnimap+LSU:Trash"))
+               ;; ))
+
 (setq gnus-secondary-select-methods
-             '((nnimap "LSU"
-                      (nnimap-address "127.0.0.1")
-                      (nnimap-stream plain)
-                      (nnimap-server-port "1143")
-                      (nnimap-user "jmend46@lsu.edu")
-                      (nnmail-expiry-target "nnimap+LSU:Trash"))
-               (nnimap "Gmail"
+      '((nnimap "LSU"
+                (nnimap-address "outlook.office365.com")
+                (nnimap-server-port 993)
+                (nnimap-stream ssl)
+                (nnimap-user "jmend46@lsu.edu"))
+        (nnimap "Gmail"
                 (nnimap-address "imap.gmail.com")
                 (nnimap-user "jessepmendez79@gmail.com")
                 (nnimap-server-port "imaps")
-                (nnimap-stream-ssl)
+                (nnimap-stream ssl)
                 (nnmail-expiry-target "nnimap+gmail:[Gmail]/Trash")
                 (nnmail-expiry-wait immediate))))
-
+                ;; (nnmail-expiry-target "nnimap+LSU:Deleted Items"))))
 
 
 ;; Posting Styles and Replies
@@ -92,7 +154,7 @@
 (gnus-registry-initialize)
 (setq gnus-check-new-newsgroups nil)
 (setq gnus-read-active-file nil)
-(gnus-check-bogus-newsgroups nil)
+(setq gnus-check-bogus-newsgroups nil)
 ;; Message Mode
 (setq message-fill-column nil)
 (add-hook 'message-mode-hook 'flyspell-mode)

@@ -1,13 +1,11 @@
 ;;; oauth2.el --- OAuth 2.0 Authorization Protocol  -*- lexical-binding:t -*-
 
-;; Copyright (C) 2011-2021 Free Software Foundation, Inc
+;; Copyright (C) 2011-2020 Free Software Foundation, Inc
 
 ;; Author: Julien Danjou <julien@danjou.info>
-;; Maintainer: Xiyue Deng <manphiz@gmail.com>, emacs-devel@gnu.org
-;; Version: 0.19.1-git
-;; URL: https://elpa.gnu.org/packages/oauth2.html
+;; Version: 0.15
 ;; Keywords: comm
-;; Package-Requires: ((emacs "27.1"))
+;; Package-Requires: ((cl-lib "0.5") (nadvice "0.3"))
 
 ;; This file is part of GNU Emacs.
 
@@ -22,19 +20,19 @@
 ;; GNU General Public License for more details.
 
 ;; You should have received a copy of the GNU General Public License
-;; along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
+;; along with GNU Emacs.  If not, see <http://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
 ;; Implementation of the OAuth 2.0 draft.
 ;;
 ;; The main entry point is `oauth2-auth-and-store' which will return a token
-;; structure, which contains information needed for OAuth2 authentication,
-;; e.g. access_token, refresh_token, etc.
+;; structure.  This token structure can be then used with
+;; `oauth2-url-retrieve-synchronously' or `oauth2-url-retrieve' to retrieve
+;; any data that need OAuth authentication to be accessed.
 ;;
-;; If the token needs to be refreshed, call `oauth2-refresh-access' on the token
-;; and it will be refreshed with a new access_token.  The code will also store
-;; the new value of the access token for reuse.
+;; If the token needs to be refreshed, the code handles it automatically and
+;; store the new value of the access token.
 
 ;;; Code:
 
@@ -49,267 +47,22 @@
 (defvar url-callback-arguments)
 (defvar url-callback-function)
 
-(defgroup oauth2 nil
-  "OAuth 2.0 Authorization Protocol."
-  :group 'comm
-  :link '(url-link :tag "Savannah"
-                   "https://git.savannah.gnu.org/cgit/emacs/elpa.git/tree/?h=externals/oauth2")
-  :link '(url-link :tag "ELPA" "https://elpa.gnu.org/packages/oauth2.html"))
+(defun oauth2-read-authorization-string ()
+  "Ask for the authorization string from the user."
+  (read-string "Enter the code your browser displayed: "))
 
-(defcustom oauth2-token-file (locate-user-emacs-file "oauth2.plstore")
-  "File path where store OAuth tokens."
-  :group 'oauth2
-  :type 'file)
-
-(defvar oauth2-debug nil
-  "Enable verbose logging in oauth2 to help debugging.")
-
-(defvar oauth2--url-advice nil)
-(defvar oauth2--token-data)
-
-(defvar oauth2--default-redirect-uri "urn:ietf:wg:oauth:2.0:oob")
-
-(defvar oauth2--log-buffer-name "*oauth2-log*")
-
-(defun oauth2--log (&rest msg)
-  "Log MSG into a dedicated buffer.
-This avoids putting more stuff into *Message*."
-  (with-current-buffer (get-buffer-create oauth2--log-buffer-name)
-    (setq buffer-read-only nil)
-    (let ((follow (= (point) (point-max))))
-      (save-excursion
-        (goto-char (point-max))
-        (insert (apply #'format msg))
-        (insert "\n"))
-      (when follow (goto-char (point-max))))
-    (setq truncate-lines t
-          buffer-read-only t)
-    (set-buffer-modified-p nil)))
-
-(defun oauth2--do-warn (&rest msg)
-  "Actual function to log MSG based on how `oauth2-debug' is set."
-  (setcar msg (concat "[oauth2] " (car msg)))
-  (apply (if (functionp oauth2-debug)
-             oauth2-debug
-           (if noninteractive
-               #'message
-             #'oauth2--log))
-         msg))
-
-(defun oauth2--do-trivia (&rest msg)
-  "Output debug MSG when `oauth2-debug' is set to \\='trivia."
-  (when (or (eq oauth2-debug 'trivia)
-            (functionp oauth2-debug))
-    (apply #'oauth2--do-warn msg)))
-
-(defun oauth2--do-debug (&rest msg)
-  "Output debug MSG when `oauth2-debug' is enabled."
-  (when oauth2-debug
-    (apply #'oauth2--do-warn msg)))
-
-(defmacro oauth2--with-plstore (&rest body)
-  "A macro that ensures the plstore is closed after running BODY."
-  `(let ((plstore (plstore-open oauth2-token-file)))
-     (unwind-protect
-         (progn ,@body)
-       (plstore-close plstore))))
-
-(defun oauth2--plstore-has-secret-keys (plist)
-  "Return t if PLIST of a plstore entry has secret keys."
-  (string-match-p "\\`:secret-" (symbol-name (car plist))))
-
-(defun oauth2--plstore-safe-delete (plstore name)
-  "Delete the first entry named NAME from PLSTORE.
-This works around an issue with `plstore-delete' that does not decrypt
-the plstore file before deleting and may end up corrupting the plstore
-file.  See also https://debbugs.gnu.org/81061."
-  (when-let* ((entry (assoc name (plstore--get-alist plstore)))
-              (plist (cdr entry)))
-    (when (oauth2--plstore-has-secret-keys plist)
-      (plstore--decrypt plstore)
-      (setq entry (assoc name (plstore--get-alist plstore))))
-    (plstore--set-alist
-     plstore
-     (delq entry (plstore--get-alist plstore))))
-  (when-let* ((entry (assoc name (plstore--get-secret-alist plstore)))
-              (plist (cdr entry)))
-    (when (oauth2--plstore-has-secret-keys plist)
-      (plstore--decrypt plstore)
-      (setq entry (assoc name (plstore--get-secret-alist plstore))))
-    (plstore--set-secret-alist
-     plstore
-     (delq entry (plstore--get-secret-alist plstore))))
-  (when-let* ((entry (assoc name (plstore--get-merged-alist plstore)))
-              (plist (cdr entry)))
-    (when (oauth2--plstore-has-secret-keys plist)
-      (plstore--decrypt plstore)
-      (setq entry (assoc name (plstore--get-merged-alist plstore))))
-    (plstore--set-merged-alist
-     plstore
-     (delq entry (plstore--get-merged-alist plstore)))))
-
-(defun oauth2--current-timestamp ()
-  "Get the current timestamp in seconds."
-  (time-convert nil 'integer))
-
-(defun oauth2--update-request-cache (host-name access-token request-timestamp
-                                               &optional request-cache)
-  "Update REQUEST-CACHE with HOST-NAME and ACCESS-TOKEN.
-The REQUEST-CACHE has the following structure:
-
-\\=((host-name-1 (:access-token access-token-1
-               :request-timestamp request-timestamp-1))
- (host-name-2 (:access-token access-token-2
-               :request-timestamp request-timestamp-2))
- ...)
-
-The `expires-in' value is not stored here because experience says most
-providers use the same expires-in value regardless of which host is
-being requested.
-
-Update REQUEST-CACHE with the given HOST-NAME, the new ACCESS-TOKEN, and
-REQUEST-TIMESTAMP.  If REQUEST-CACHE is nil, create a new one.  If
-HOST-NAME is nil, do nothing.
-
-Returns the newly updated request-cache."
-  (when host-name
-    (let ((host-name (intern host-name)))
-      (setq request-cache
-          (plist-put request-cache host-name
-                     `( :access-token ,access-token
-                        :request-timestamp ,request-timestamp)))))
-  request-cache)
-
-(defun oauth2--get-from-request-cache (request-cache host-name slot)
-  "Retrieve SLOT info from REQUEST-CACHE of HOST-NAME.
-Returns nil if the slot is unavailable."
-  (let* ((cached-host (plist-get request-cache (intern host-name)))
-         (cached-slot (plist-get cached-host slot)))
-    cached-slot))
-
-(defun oauth2--update-plstore (plstore token)
-  "Update the file storage with handle PLSTORE with the value in TOKEN."
-  (plstore-put plstore (oauth2-token-plstore-id token)
-               nil `(:request-cache
-                     ,(oauth2-token-request-cache token)
-                     :code-verifier
-                     ,(oauth2-token-code-verifier token)
-                     :access-response
-                     ,(oauth2-token-access-response token)))
-  (plstore-save plstore))
-
-(defun oauth2--delete-plstore (plstore token)
-  "Remove the entry of TOKEN from PLSTORE."
-  (oauth2--plstore-safe-delete plstore (oauth2-token-plstore-id token))
-  (plstore-save plstore))
-
-(defun oauth2--build-url-param-str (&rest data)
-  "Build URL data string with values in DATA.
-DATA should be a list of attribute name and value one by one, therefore
-the length should be a multply of 2 or it will assert fail.  Each value
-will be hexified to be URL-safe.  If a value is not a string or an empty
-string, this pair of key value will be skipped.
-
-Return a URL-safe string of parameter data."
-  (unless (= (mod (length data) 2) 0)
-    (error "Invalid parameters.  Must be attribute name value pairs.  Data: %s"
-           data))
-  (let (data-list)
-    (while data
-      (let ((key (pop data))
-            (value (pop data)))
-        (when (and (stringp value)
-                   (not (string-empty-p value)))
-          (push (concat key "=" (url-hexify-string value)) data-list))))
-    (setq data-list (reverse data-list))
-    (url-encode-url (string-join data-list "&"))))
-
-(defun oauth2--build-url (address &rest data)
-  "Build a URL string with ADDRESS and DATA.
-DATA can be a string or an alist of attributes.  If it is a string, it
-will be encoded; if it is an alist it will be converted to a URL-safe
-string using oauth2--build-url-param-str.  It will then be combined with
-address to build the full URL."
-  (let ((data-str (if (> (length data) 1)
-                      (apply #'oauth2--build-url-param-str
-                             data)
-                    (url-encode-url (car data)))))
-    (concat address "?" data-str)))
-
-(defun oauth2--generate-code-verifier (&optional verifier-length)
-  "Generate a random string of VERIFIER-LENGTH long for code_challenge.
-The string should be of length 43 to 128 (inclusive).  If
-VERIFIER-LENGTH is nil, we default to 90 as mutt_oauth2.py did.  See
-RFC7636 for more details."
-  (let* ((valid-chars
-          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-         (verifier-length (or verifier-length 90))
-         result-list)
-    (dotimes (_ verifier-length)
-      (let ((i (random (length valid-chars))))
-        (push (substring valid-chars i (1+ i)) result-list)))
-    (base64url-encode-string (string-join result-list))))
-
-(defun oauth2--get-challenge-from-verifier (code-verifier)
-  "Get the code_challenge from CODE-VERIFIER."
-  ;; base64url-encode-string returns a string that ends with '=' so the last
-  ;; character should be skipped.
-  (substring (base64url-encode-string (secure-hash 'sha256
-                                                   code-verifier
-                                                   nil nil t))
-             0 -1))
-
-(defun oauth2--build-authorization-request-url (auth-url client-id redirect-uri
-                                                         scope state user-name
-                                                         code-verifier)
-  "Build the URL for requesting authorization.
-One should supply all requested parameters: AUTH-URL CLIENT-ID
-REDIRECT-URI SCOPE STATE USER-NAME CODE-VERIFIER."
-  (let ((param `("client_id" ,client-id
-                 "response_type" "code"
-                 "redirect_uri"
-                 ,(or redirect-uri oauth2--default-redirect-uri)
-                 "scope" ,scope
-                 "state" ,state
-                 "login_hint" ,user-name
-                 "access_type" "offline"
-                 "prompt" "consent")))
-    (when (and code-verifier
-               (not (string-empty-p code-verifier)))
-      (setq param (plist-put param "code_challenge"
-                             (oauth2--get-challenge-from-verifier
-                              code-verifier)))
-      (setq param (plist-put param
-                             "code_challenge_method" "S256")))
-    (push auth-url param)
-    (apply 'oauth2--build-url param)))
-
-(defun oauth2-request-authorization (auth-url client-id &optional scope state
-                                              redirect-uri user-name
-                                              code-verifier)
+(defun oauth2-request-authorization (auth-url client-id &optional scope state redirect-uri read-authorization-string)
   "Request OAuth authorization at AUTH-URL by launching `browse-url'.
-CLIENT-ID is the client id provided by the provider which uses
-REDIRECT-URI when requesting an access-token.  The default redirect_uri
-for desktop application is usually \"urn:ietf:wg:oauth:2.0:oob\".  SCOPE
-identifies the resources that your application can access on the user's
-behalf.  STATE is a string that your application uses to maintain the
-state between the request and redirect response. USER-NAME is used to
-provide the login_hint which will fill the login user name on the
-requesting webpage to save users some typing.  CODE-VERIFIER when
-provided enables the PKCE extension and will generate and provide the
-code_challenge using method S256 when requesting authorization.
-
-Returns the code provided by the service."
-  (let* ((func-name "oauth2-request-authorization")
-         (url (oauth2--build-authorization-request-url auth-url client-id
-                                                       redirect-uri scope state
-                                                       user-name
-                                                       code-verifier)))
-    (oauth2--do-trivia "[%s]: url: %s" func-name url)
-    (browse-url url)
-    (read-string (concat "Follow the instruction on your default browser, or "
-                         "visit:\n" url
-                         "\nEnter the code your browser displayed: "))))
+CLIENT-ID is the client id provided by the provider.
+It returns the code provided by the service."
+  (browse-url (concat auth-url
+                      (if (string-match-p "\?" auth-url) "&" "?")
+                      "client_id=" (url-hexify-string client-id)
+                      "&response_type=code"
+                      "&redirect_uri=" (url-hexify-string (or redirect-uri "urn:ietf:wg:oauth:2.0:oob"))
+                      (if scope (concat "&scope=" (url-hexify-string scope)) "")
+                      (if state (concat "&state=" (url-hexify-string state)) "")))
+  (funcall (or read-authorization-string #'oauth2-read-authorization-string)))
 
 (defun oauth2-request-access-parse ()
   "Parse the result of an OAuth request."
@@ -318,29 +71,15 @@ Returns the code provided by the service."
     (json-read)))
 
 (defun oauth2-make-access-request (url data)
-  "Make an access request to URL using DATA in POST requests."
-  (let ((func-name "oauth2-make-access-request"))
-    (oauth2--do-trivia "[%s]: url: %s" func-name url)
-    (oauth2--do-trivia "[%s]: data: %s" func-name data)
-    (let ((url-request-method "POST")
-          (url-request-data data)
-          (url-request-extra-headers
-           '(("Content-Type" . "application/x-www-form-urlencoded"))))
-      (with-current-buffer (url-retrieve-synchronously url)
-        (let ((data (oauth2-request-access-parse)))
-          (kill-buffer (current-buffer))
-          (oauth2--do-trivia "[%s]: response: %s" func-name
-                             (prin1-to-string data))
-          data)))))
-
-(defun oauth2--request-error (request-result)
-  "Check whether REQUEST-RESULT contain an error."
-  (assoc 'error request-result))
-
-(defun oauth2--request-invalid-grant (request-result)
-  "Check whether the REQUEST-RESULT is an error of invalid_grant."
-  (let* ((error (cdr (assoc 'error request-result))))
-    (and error (string= error "invalid_grant"))))
+  "Make an access request to URL using DATA in POST."
+  (let ((url-request-method "POST")
+        (url-request-data data)
+        (url-request-extra-headers
+         '(("Content-Type" . "application/x-www-form-urlencoded"))))
+    (with-current-buffer (url-retrieve-synchronously url)
+      (let ((data (oauth2-request-access-parse)))
+        (kill-buffer (current-buffer))
+        data))))
 
 (cl-defstruct oauth2-token
   plstore
@@ -349,232 +88,319 @@ Returns the code provided by the service."
   client-secret
   access-token
   refresh-token
-  request-cache
-  code-verifier
-  auth-url
   token-url
   access-response)
 
-(defun oauth2--handle-encoded-code (code)
-  "Handle encoded CODE.
-Microsoft seems to return encoded or double-encoded code, which will
-fail authorization if used directly."
-  (while (string-match-p "%[[:xdigit:]]\\{2\\}" code)
-    (setq code (url-unhex-string code)))
-  code)
-
-(defun oauth2-request-access (auth-url token-url client-id client-secret code
-                                       &optional redirect-uri host-name
-                                       code-verifier)
-  "Request OAuth access at AUTH-URL.
-TOKEN-URL is the URL for making the request.  CLIENT-ID and
-CLIENT-SECRET are provided by the service provider.  The CODE should be
-obtained with `oauth2-request-authorization'.  REDIRECT-URI is used when
-requesting access-token.  The default value for desktop application is
-usually \"urn:ietf:wg:oauth:2.0:oob\".  HOST-NAME is the server to
-request access, e.g. IMAP or SMTP server address.  Its value should
-match the one when calling `oauth2-auth-and-store'.  Leaving HOST-NAME
-as nil effectively disables caching and will request a new token on each
-request.  CODE-VERIFIER is used for the PKCE extension and is required
-when it was already provided during authorization.
-
-Returns an `oauth2-token'."
-  (unless code
-    (error "No valid code"))
-  (let* ((code (oauth2--handle-encoded-code code))
-         (request-timestamp (oauth2--current-timestamp))
-         (access-response (oauth2-make-access-request
-                           token-url
-                           (oauth2--build-url-param-str
-                            "client_id" client-id
-                            "client_secret" client-secret
-                            "code" code
-                            "code_verifier" code-verifier
-                            "redirect_uri" (or redirect-uri
-                                               oauth2--default-redirect-uri)
-                            "grant_type" "authorization_code")))
-         (access-token (cdr (assoc 'access_token access-response)))
-         (refresh-token (cdr (assoc 'refresh_token access-response)))
-         (request-cache (oauth2--update-request-cache host-name
-                                                      access-token
-                                                      request-timestamp)))
-    (make-oauth2-token :client-id client-id
-                       :client-secret client-secret
-                       :access-token access-token
-                       :refresh-token refresh-token
-                       :request-cache request-cache
-                       :code-verifier code-verifier
-                       :auth-url auth-url
-                       :token-url token-url
-                       :access-response access-response)))
+(defun oauth2-request-access (token-url client-id client-secret code &optional redirect-uri)
+  "Request OAuth access at TOKEN-URL.
+The CODE should be obtained with `oauth2-request-authorization'.
+Return an `oauth2-token' structure."
+  (when code
+    (let ((result
+           (oauth2-make-access-request
+            token-url
+            (concat
+             "client_id=" client-id
+	     (when client-secret
+               (concat  "&client_secret=" client-secret))
+             "&code=" code
+             "&redirect_uri=" (url-hexify-string (or redirect-uri "urn:ietf:wg:oauth:2.0:oob"))
+             "&grant_type=authorization_code"))))
+      (make-oauth2-token :client-id client-id
+                         :client-secret client-secret
+                         :access-token (cdr (assoc 'access_token result))
+                         :refresh-token (cdr (assoc 'refresh_token result))
+                         :token-url token-url
+                         :access-response result))))
 
 ;;;###autoload
-(defun oauth2-refresh-access (token &optional host-name)
+(defun oauth2-refresh-access (token)
   "Refresh OAuth access TOKEN.
-TOKEN should be obtained with `oauth2-request-access'.  HOST-NAME is
-optional but highly recommended which is required for the cache to work."
-  (if-let* ((func-name "oauth2-refresh-access")
-            (current-timestamp (oauth2--current-timestamp))
-            (request-cache (oauth2-token-request-cache token))
-            (access-token (oauth2--get-from-request-cache
-                           request-cache host-name :access-token))
-            (request-timestamp (or (oauth2--get-from-request-cache
-                                    request-cache host-name :request-timestamp)
-                                   ;; host-name could be nil, so default to 0
-                                   0))
-            (timestamp-difference (- current-timestamp request-timestamp))
-            (expires-in (cdr (assoc 'expires_in
-                                    (oauth2-token-access-response token))))
-            (cache-valid
-             (progn
-               (oauth2--do-trivia (concat "[%s]: current-timestamp: %d, "
-                                          "previous request-timestamp: %d, "
-                                          "timestamp difference: %d; "
-                                          "expires-in: %d, ")
-                                  func-name current-timestamp request-timestamp
-                                  timestamp-difference expires-in)
-               (< timestamp-difference expires-in))))
-      (oauth2--do-debug "[%s]: reusing cached access-token." func-name)
-
-    (oauth2--do-debug "[%s]: requesting new access-token." func-name)
-    (let* ((client-id (oauth2-token-client-id token))
-           (client-secret (oauth2-token-client-secret token))
-           (refresh-token (oauth2-token-refresh-token token))
-           (token-url (oauth2-token-token-url token))
-           (url-param-str (oauth2--build-url-param-str
-                           "client_id" client-id
-                           "client_secret" client-secret
-                           "refresh_token" refresh-token
-                           "grant_type" "refresh_token"))
-           (request-result (oauth2-make-access-request token-url
-                                                       url-param-str))
-           (access-token (cdr (assoc 'access_token request-result)))
-           (request-cache (oauth2-token-request-cache token)))
-      (cond
-       ((oauth2--request-invalid-grant request-result)
-        (oauth2--do-debug
-         "[%s]: requesting access-token got invalid_grant. Need to re-login."
-         func-name)
-        (oauth2--with-plstore
-         (oauth2--delete-plstore plstore token))
-        (setq token nil))
-       ((oauth2--request-error request-result)
-        (oauth2--do-debug
-         "[%s]: requesting access-token failed. Need to retry."
-         func-name)
-        (setq token nil))
-       (t
-        (setf (oauth2-token-access-token token) access-token)
-        (setf (oauth2-token-request-cache token)
-              (oauth2--update-request-cache host-name access-token
-                                            current-timestamp request-cache))
-        (oauth2--with-plstore
-         (oauth2--update-plstore plstore token))))))
-
+TOKEN should be obtained with `oauth2-request-access'."
+  (setf (oauth2-token-access-token token)
+        (cdr (assoc 'access_token
+                    (oauth2-make-access-request
+                     (oauth2-token-token-url token)
+                     (concat "client_id=" (oauth2-token-client-id token)
+			     (when (oauth2-token-client-secret token)
+                               (concat "&client_secret=" (oauth2-token-client-secret token)))
+                             "&refresh_token=" (oauth2-token-refresh-token token)
+                             "&grant_type=refresh_token")))))
+  ;; If the token has a plstore, update it
+  (let ((plstore (oauth2-token-plstore token)))
+    (when plstore
+      (plstore-put plstore (oauth2-token-plstore-id token)
+                   nil `(:access-token
+                         ,(oauth2-token-access-token token)
+                         :refresh-token
+                         ,(oauth2-token-refresh-token token)
+                         :access-response
+                         ,(oauth2-token-access-response token)
+                         ))
+      (plstore-save plstore)))
   token)
 
 ;;;###autoload
-(defun oauth2-auth (auth-url token-url client-id client-secret
-                             &optional scope state redirect-uri user-name
-                             host-name code-verifier)
-  "Authenticate application via OAuth2 at AUTH-URL.
-TOKEN-URL is the URL for making the request.  CLIENT-ID and
-CLIENT-SECRET are provided by the service provider.  SCOPE identifies
-the resources that your application can access on the user's behalf.
-STATE is a string that your application uses to maintain the state
-between the request and redirect response.  REDIRECT-URI is used when
-requesting access-token.  The default value for desktop application is
-usually \"urn:ietf:wg:oauth:2.0:oob\".  USER-NAME is the login user name
-and is required to provide a unique plstore id for users on the same
-service provider.  HOST-NAME is the server to request access, e.g. IMAP
-or SMTP server address.  Its value should match the one when calling
-`oauth2-auth-and-store'.  Leaving HOST-NAME as nil effectively disables
-caching and will request a new token on each request.  CODE-VERIFIER is
-used for the PKCE extension and is required when it was already provided
-during authorization.
-
-Returns an `oauth2-token'."
+(defun oauth2-auth (auth-url token-url client-id client-secret &optional scope state redirect-uri read-authorization-string)
+  "Authenticate application via OAuth2."
   (oauth2-request-access
-   auth-url
    token-url
    client-id
    client-secret
-   (oauth2-request-authorization auth-url client-id scope state redirect-uri
-                                 user-name code-verifier)
-   redirect-uri
-   host-name
-   code-verifier))
+   (oauth2-request-authorization
+    auth-url client-id scope state redirect-uri read-authorization-string)
+   redirect-uri))
 
-(defun oauth2-compute-id (auth-url token-url scope client-id user-name)
-  "Compute an unique id mainly to use as plstore id.
-The result is computed using AUTH-URL, TOKEN-URL, SCOPE, CLIENT-ID, and
-USER-NAME to ensure the plstore id is unique."
-  (secure-hash 'sha512 (concat auth-url token-url scope client-id user-name)))
+(defcustom oauth2-token-file (concat user-emacs-directory "oauth2.plstore")
+  "File path where store OAuth tokens."
+  ;; FIXME: This var doesn't belong to any group.  Either add it to some
+  ;; pre-existing group or create an `oauth2' group for it.
+  :type 'file)
+
+(defun oauth2-compute-id (auth-url token-url scope)
+  "Compute an unique id based on URLs.
+This allows to store the token in an unique way."
+  (secure-hash 'md5 (concat auth-url token-url scope)))
 
 ;;;###autoload
-(defun oauth2-auth-and-store (auth-url token-url scope client-id client-secret
-                                       &optional redirect-uri state user-name
-                                       host-name use-pkce)
-  "Request access to a resource and store it.
-AUTH-URL and TOKEN-URL are provided by the service provider.  CLIENT-ID
-and CLIENT-SECRET should be generated by the service provider when a
-user registers an application.  SCOPE identifies the resources that your
-application can access on the user's behalf.  STATE is a string that
-your application uses to maintain the state between the request and
-redirect response.  USER-NAME is the login user name and is required to
-provide a unique plstore id for users on the same service provider.
-HOST-NAME is the server to request authentication, e.g. IMAP or SMTP
-server address.  Leaving HOST-NAME as nil effectively disables caching
-and will request a new token on each refresh.  USE-PKCE controls whether
-to enable the PKCE extension of RFC7636 which is supported by most
-OAuth2 providers and recommended.
-
-Returns an `oauth2-token'."
+(defun oauth2-auth-and-store (auth-url token-url scope client-id client-secret &optional redirect-uri state read-authorization-string)
+  "Request access to a resource and store it using `plstore'."
   ;; We store a MD5 sum of all URL
-  (oauth2--with-plstore
-   (let* ((func-name "oauth2-auth-and-store")
-          (plstore-id (oauth2-compute-id auth-url token-url scope client-id
-                                         user-name))
-          (plist (cdr (plstore-get plstore plstore-id))))
-     (oauth2--do-trivia "[%s]: user-name: %s\nplstore-id: %s"
-                        func-name user-name plstore-id)
-     ;; Check if we found something matching this access and have a valid cache.
-     (if-let* ((plist plist)
-               (access-response (plist-get plist :access-response))
-               (refresh-token (cdr (assoc 'refresh_token access-response)))
-               (request-cache (plist-get plist :request-cache))
-               (access-token (or (oauth2--get-from-request-cache
-                                  request-cache host-name :access-token)
-                                 ""))
-               (code-verifier (plist-get plist :code-verifier)))
-         (progn
-           (oauth2--do-trivia "[%s]: found matching plstore-id from plstore."
-                              func-name)
-           (make-oauth2-token :plstore-id plstore-id
-                              :client-id client-id
-                              :client-secret client-secret
-                              :access-token access-token
-                              :refresh-token refresh-token
-                              :request-cache request-cache
-                              :code-verifier code-verifier
-                              :auth-url auth-url
-                              :token-url token-url
-                              :access-response access-response))
-       (oauth2--do-trivia
-        (concat "[%s]: no matching plstore-id found or cache invalid.  "
-                "Requesting new oauth2-token.")
-        func-name)
-       (let* ((code-verifier (if use-pkce
-                                 (oauth2--generate-code-verifier)
-                               ""))
-              (token (oauth2-auth auth-url token-url
-                                  client-id client-secret scope state
-                                  redirect-uri user-name host-name
-                                  code-verifier)))
-         ;; Set the plstore
-         (setf (oauth2-token-plstore-id token) plstore-id)
-         (oauth2--update-plstore plstore token)
-         token)))))
+  (let* ((plstore (plstore-open oauth2-token-file))
+         (id (oauth2-compute-id auth-url token-url scope))
+         (plist (cdr (plstore-get plstore id))))
+    ;; Check if we found something matching this access
+    (if plist
+        ;; We did, return the token object
+        (make-oauth2-token :plstore plstore
+                           :plstore-id id
+                           :client-id client-id
+                           :client-secret client-secret
+                           :access-token (plist-get plist :access-token)
+                           :refresh-token (plist-get plist :refresh-token)
+                           :token-url token-url
+                           :access-response (plist-get plist :access-response))
+      (let ((token (oauth2-auth auth-url token-url
+                                client-id client-secret scope state redirect-uri
+                                read-authorization-string)))
+        ;; Set the plstore
+        (setf (oauth2-token-plstore token) plstore)
+        (setf (oauth2-token-plstore-id token) id)
+        (plstore-put plstore id nil `(:access-token
+                                      ,(oauth2-token-access-token token)
+                                      :refresh-token
+                                      ,(oauth2-token-refresh-token token)
+                                      :access-response
+                                      ,(oauth2-token-access-response token)))
+        (plstore-save plstore)
+        token))))
+
+(defun oauth2-url-append-access-token (token url)
+  "Append access token to URL."
+  (concat url
+          (if (string-match-p "\?" url) "&" "?")
+          "access_token=" (oauth2-token-access-token token)))
+
+(defvar oauth--url-advice nil)
+(defvar oauth--token-data)
+
+(defun oauth2-authz-bearer-header (token)
+  "Return `Authoriztions: Bearer' header with TOKEN."
+  (cons "Authorization" (format "Bearer %s" token)))
+
+(defun oauth2-extra-headers (extra-headers)
+  "Return EXTRA-HEADERS with `Authorization: Bearer' added."
+  (cons (oauth2-authz-bearer-header (oauth2-token-access-token (car oauth--token-data)))
+        extra-headers))
+
+
+;; FIXME: We should change URL so that this can be done without an advice.
+(defun oauth2--url-http-handle-authentication-hack (orig-fun &rest args)
+  (if (not oauth--url-advice)
+      (apply orig-fun args)
+    (let ((url-request-method url-http-method)
+          (url-request-data url-http-data)
+          (url-request-extra-headers
+           (oauth2-extra-headers url-http-extra-headers)))
+      (oauth2-refresh-access (car oauth--token-data))
+      (url-retrieve-internal (cdr oauth--token-data)
+                             url-callback-function
+                             url-callback-arguments)
+      ;; This is to make `url' think it's done.
+      (when (boundp 'success) (setq success t)) ;For URL library in Emacs<24.4.
+      t)))                                      ;For URL library in Emacs≥24.4.
+(advice-add 'url-http-handle-authentication :around
+            #'oauth2--url-http-handle-authentication-hack)
+
+;;;###autoload
+(defun oauth2-url-retrieve-synchronously (token url &optional request-method request-data request-extra-headers)
+  "Retrieve an URL synchronously using TOKEN to access it.
+TOKEN can be obtained with `oauth2-auth'."
+  (let* ((oauth--token-data (cons token url)))
+    (let ((oauth--url-advice t)         ;Activate our advice.
+          (url-request-method request-method)
+          (url-request-data request-data)
+          (url-request-extra-headers
+           (oauth2-extra-headers request-extra-headers)))
+      (url-retrieve-synchronously url))))
+
+;;;###autoload
+(defun oauth2-url-retrieve (token url callback &optional
+                                  cbargs
+                                  request-method request-data request-extra-headers)
+  "Retrieve an URL asynchronously using TOKEN to access it.
+TOKEN can be obtained with `oauth2-auth'.  CALLBACK gets called with CBARGS
+when finished.  See `url-retrieve'."
+  ;; TODO add support for SILENT and INHIBIT-COOKIES.  How to handle this in `url-http-handle-authentication'.
+  (let* ((oauth--token-data (cons token url)))
+    (let ((oauth--url-advice t)         ;Activate our advice.
+          (url-request-method request-method)
+          (url-request-data request-data)
+          (url-request-extra-headers
+           (oauth2-extra-headers request-extra-headers)))
+      (url-retrieve url callback cbargs))))
+
+;;;; ChangeLog:
+
+;; 2020-09-02  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el: update version to 0.15
+;; 
+;; 2020-09-01  Stefan Monnier  <monnier@iro.umontreal.ca>
+;; 
+;; 	* packages/oauth2/oauth2.el: Use lexical-binding, cl-lib, and nadvice
+;; 
+;; 	(oauth2-token-file): Remove :group arg for non-existing group.
+;; 	(oauth2--url-http-handle-authentication-hack): New function extracted
+;; 	from the previous defadvice.
+;; 	(url-http-handle-authentication): Use it.
+;; 
+;; 2020-08-28  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	feat(oauth2): do not include &client_secret if no client_secret set
+;; 
+;; 	Some providers do not like having client_secret passed when it is empty.
+;; 
+;; 	Thanks Andrew Cohen <acohen@ust.hk>
+;; 
+;; 2020-04-04  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	fix(oauth2): rename forgotten instance of resource-url -> scope
+;; 
+;; 	This is version 0.13
+;; 
+;; 	Thanks Rainer Gemulla <rgemulla@uni-mannheim.de>
+;; 
+;; 2020-03-27  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	feat(oauth2): add state parameter support, rename resource-url to scope
+;; 
+;; 	The resource-url is actually a scope. Add support for optional state
+;; 	parameter.
+;; 
+;; 	This is version 0.12.
+;; 
+;; 	Thanks Xu Chunyang <xuchunyang56@gmail.com>
+;; 
+;; 2016-07-11  Paul Eggert	 <eggert@cs.ucla.edu>
+;; 
+;; 	Fix some quoting problems in doc strings
+;; 
+;; 	Most of these are minor issues involving, e.g., quoting `like this' 
+;; 	instead of 'like this'.	 A few involve escaping ` and ' with a preceding
+;; 	\= when the characters should not be turned into curved single quotes.
+;; 
+;; 2016-07-09  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: send authentication token via Authorization header
+;; 
+;; 2014-01-28  Rüdiger Sonderfeld  <ruediger@c-plusplus.de>
+;; 
+;; 	oauth2.el: Add support for async retrieve.
+;; 
+;; 	* packages/oauth2/oauth2.el (oauth--tokens-need-renew): Remove.
+;; 	 (oauth--token-data): New variable.
+;; 	 (url-http-handle-authentication): Call `url-retrieve-internal'
+;; 	 directly instead of depending on `oauth--tokens-need-renew'.
+;; 	 (oauth2-url-retrieve-synchronously): Call `url-retrieve' once.
+;; 	 (oauth2-url-retrieve): New function.
+;; 
+;; 	Signed-off-by: Rüdiger Sonderfeld <ruediger@c-plusplus.de> 
+;; 	Signed-off-by: Julien Danjou <julien@danjou.info>
+;; 
+;; 2013-07-22  Stefan Monnier  <monnier@iro.umontreal.ca>
+;; 
+;; 	* oauth2.el: Only require CL at compile time and avoid flet.
+;; 	(success): Don't defvar.
+;; 	(oauth--url-advice, oauth--tokens-need-renew): New dynbind variables.
+;; 	(url-http-handle-authentication): Add advice.
+;; 	(oauth2-url-retrieve-synchronously): Use the advice instead of flet.
+;; 
+;; 2013-06-29  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: release 0.9, require url-http
+;; 
+;; 	This is needed so that the `flet' calls doesn't restore the overriden 
+;; 	function to an unbound one.
+;; 
+;; 	Signed-off-by: Julien Danjou <julien@danjou.info>
+;; 
+;; 2012-08-01  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: upgrade to 0.8, add missing require on cl
+;; 
+;; 2012-07-03  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: store access-reponse, bump versino to 0.7
+;; 
+;; 2012-06-25  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: add redirect-uri parameter, update to 0.6
+;; 
+;; 2012-05-29  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el: Revert fix URL double escaping, update to
+;; 	0.5
+;; 
+;; 2012-05-04  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el: Don't use aget, update to 0.4
+;; 
+;; 2012-04-19  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el: Fix URL double escaping, update to 0.3
+;; 
+;; 2011-12-20  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: update version 0.2
+;; 
+;; 	* oauth2: update version to 0.2
+;; 
+;; 2011-12-20  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	oauth2: allow to use any HTTP request type
+;; 
+;; 	* oauth2: allow to use any HTTP request type
+;; 
+;; 2011-10-08  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* oauth2.el: Require json.
+;; 	 Fix compilation warning with success variable from url.el.
+;; 
+;; 2011-09-26  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el (oauth2-request-authorization): Add missing
+;; 	 calls to url-hexify-string.
+;; 
+;; 2011-09-26  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	* packages/oauth2/oauth2.el: Reformat to avoid long lines.
+;; 
+;; 2011-09-23  Julien Danjou  <julien@danjou.info>
+;; 
+;; 	New package oauth2
+;; 
+
 
 (provide 'oauth2)
 

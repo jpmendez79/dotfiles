@@ -12,7 +12,21 @@
 (setq calendar-latitude 30.4515)                   ; These are needed
 (setq calendar-longitude -91.1871)                 ; for M-x `sunrise-sunset'
 (setq calendar-location-name "Baton Rouge, LA")
+(use-package auth-source
+  :ensure nil
+  :defer t
+  :config
+  (setq epg-pinentry-mode 'loopback)
+  (setq auth-sources
+        (list (expand-file-name ".authinfo.gpg" user-emacs-directory)))
+  (setq user-full-name "User Name and Surnames"
+        user-mail-address "user@mail.com")
 
+  ;; Use `pass` as an auth-source
+  (when (file-exists-p "~/.password-store")
+    (auth-source-pass-enable)))
+(setq plstore-encrypt-to '("jessepmendez79@gmail.com"))
+;; Result: ("~/.authinfo.json.gpg" password-store)
 (use-package tab-bar
   :ensure nil
   :defer t
@@ -388,8 +402,12 @@ With BACKWARD non-nil, cycle to the previous tab instead."
   :custom
   (zk-directory "~/Sync/org/zettelkasten")
   (zk-file-extension "org")
+  :bind
+  (("C-c z n" . 'zk-new-note))
   :config
   (setq zk-file-name-separator "-")
+  (defun mendez/zk-header-function (title new-id &optional orig-id)
+    (insert (format ":PROPERTIES:\n:CUSTOM_ID: %s\n:END:\n#+title: %s\n* " new-id title)))
   (with-eval-after-load 'org
   (with-eval-after-load 'zk
     (require 'zk-org-link)))

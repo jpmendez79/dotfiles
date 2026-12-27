@@ -21,3 +21,4 @@ emacs-solo/dot-emacs.d/custom-vars.el
 emacs-solo/dot-emacs.d/.newsrc.eld
 emacs-solo/dot-emacs.d/.org-id-locations
 emacs-solo/dot-emacs.d/org-roam.db
+emacs-solo/dot-emacs.d/themes/doom-wallust-dark-theme.el

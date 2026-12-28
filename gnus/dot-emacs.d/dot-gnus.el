@@ -50,26 +50,6 @@
 (setq user-mail-address "jmend46@lsu.edu")
 
 
-(eval-after-load 'gnus-topic
-  '(progn
-     ;; (setq gnus-message-archive-group '((format-time-string "sent.%Y")))
-     (setq gnus-topic-topology '(("Gnus" visible)
-                                 (("Louisiana State University" visible nil nil))
-                                 (("Gmail" visible nil nil))))
-
-     ;; key of topic is specified in my sample ".gnus.el"
-     (setq gnus-topic-alist '(("Louisiana State University" ; the key of topic
-                               "nnimap+LSU:INBOX"
-                               "nnimap+LSU:Sent")
-                              ("Gmail" ; the key of topic
-                               "nnimap+Gmail:Inbox"
-                               "nnimap+Gmail:Sent Mail"
-                               "nnimap+Gmail:All Mail"
-                               "nnimap+Gmail:Drafts"
-                               "nnimap+Gmail:Trash")
-
-                              ("Gnus")))))
-
 ;; Threads!  I hate reading un-threaded email -- especially mailing
 ;; lists.  This helps a ton!
 ;; (setq gnus-summary-thread-gathering-function 'gnus-gather-threads-by-subject)
@@ -99,7 +79,8 @@
                 (nnimap-address "outlook.office365.com")
                 (nnimap-server-port 993)
                 (nnimap-stream ssl)
-                (nnimap-user "jmend46@lsu.edu"))
+                (nnimap-user "jmend46@lsu.edu")
+                (nnmail-expiry-target "nnimap+LSU:Deleted Items"))
         (nnimap "Gmail"
                 (nnimap-address "imap.gmail.com")
                 (nnimap-user "jessepmendez79@gmail.com")
@@ -109,7 +90,25 @@
                 (nnmail-expiry-wait immediate))))
                 ;; (nnmail-expiry-target "nnimap+LSU:Deleted Items"))))
 
+(eval-after-load 'gnus-topic
+  '(progn
+     ;; (setq gnus-message-archive-group '((format-time-string "sent.%Y")))
+     (setq gnus-topic-topology '(("Gnus" visible)
+                                 (("Louisiana State University" visible nil nil))
+                                 (("Gmail" visible nil nil))))
 
+     ;; key of topic is specified in my sample ".gnus.el"
+     (setq gnus-topic-alist '(("Louisiana State University" ; the key of topic
+                               "nnimap+LSU:INBOX"
+                               "nnimap+LSU:Sent")
+                              ("Gmail" ; the key of topic
+                               "nnimap+Gmail:Inbox"
+                               "nnimap+Gmail:Sent Mail"
+                               "nnimap+Gmail:All Mail"
+                               "nnimap+Gmail:Drafts"
+                               "nnimap+Gmail:Trash")
+
+                              ("Gnus")))))
 ;; Posting Styles and Replies
 (setq gnus-posting-styles
       '(("gmail"

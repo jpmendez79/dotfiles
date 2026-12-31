@@ -207,6 +207,9 @@ With BACKWARD non-nil, cycle to the previous tab instead."
  )
 (setq doc-view-resolution 600)
 ;; Org Mode Customizations
+(defun mendez/daily-log-files ()
+  "Return a daily log file name for org capture"
+  (format-time-string "~/Sync/org/zettelkasten/%Y%m%d0000-%b-%d.org"))
 (setq
  org-log-into-drawer t
  org-attach-store-link-p 'file
@@ -214,10 +217,11 @@ With BACKWARD non-nil, cycle to the previous tab instead."
  org-agenda-files '("~/Sync/org/gtd.org" "~/Sync/org/project.org" "~/Sync/org/todo.org" "~/Sync/org/cal_calendar.org" "~/Sync/org/calendar-beorg.org")
  org-directory "~/Sync/org"
  org-capture-templates
-   '(("a" "Capture an Appointment" entry (file "~/Sync/org/cal_calendar.org") "* %?\n%^T")
-     ("r" "note" entry (file+datetree "~/Sync/org/zettelkasten/research.org")  "* %^{Title}\n  %?")
-     ("i" "Capture an idea to inbox" entry (file "~/Sync/org/inbox.org") "* %?\n")
-     ("z" "Zettelkasten" entry
+       '(("a" "Capture an Appointment" entry (file "~/Sync/org/cal_calendar.org") "* %?\n%^T")
+        ("d" "Daily" entry (file+headline mendez/daily-log-files  "Daily")  "* %^{Title}\n  %?")
+        ("r" "Research Log" entry (file+headline mendez/daily-log-files  "Research")  "* %<%I:%M %p> %^{Title}\n  %?" :jump-to-captured t)
+        ("i" "Capture an idea to inbox" entry (file "~/Sync/org/inbox.org") "* %?\n")
+        ("z" "Zettelkasten" entry
         (file mendez/org-zettel-create-notes-file)
        "* %?\n "))
    org-agenda-custom-commands

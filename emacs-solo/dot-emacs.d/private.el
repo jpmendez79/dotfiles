@@ -207,6 +207,7 @@ With BACKWARD non-nil, cycle to the previous tab instead."
  )
 (setq doc-view-resolution 600)
 ;; Org Mode Customizations
+(add-hook 'org-mode-hook 'visual-line-mode)
 (defun mendez/daily-log-files ()
   "Return a daily log file name for org capture"
   (format-time-string "~/Sync/org/zettelkasten/%Y%m%d0000-%b-%d.org"))
